@@ -21,14 +21,18 @@ class ServerKeyController extends Controller
             'name' => 'required|string|max:100',
             'permissions' => 'present|array|max:5',
             'permissions.*' => 'required|string|distinct|in:' . implode(',', array_keys(ServerKeyService::PERMISSIONS)),
+            'custom_token' => 'nullable|string|min:16|max:255|regex:/\A[\x21-\x7e]+\z/',
         ]);
         $key = isset($params['id']) ? ServerAccessKey::findOrFail($params['id']) : new ServerAccessKey();
+        if ($key->exists && !empty($params['custom_token'])) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['custom_token' => '请通过更换密钥操作修改密钥']);
+        }
         $key->name = $params['name'];
         $key->permissions = array_values($params['permissions']);
         $key->nodes = [];
         $token = null;
         if (!$key->exists) {
-            $token = 'sak_' . bin2hex(random_bytes(32));
+            $token = ServerKeyService::issueToken($params['custom_token'] ?? null);
             $key->token_hash = hash('sha256', $token);
             $key->enabled = true;
         }
@@ -47,9 +51,12 @@ class ServerKeyController extends Controller
 
     public function rotate(Request $request)
     {
-        $params = $request->validate(['id' => 'required|integer|min:1']);
+        $params = $request->validate([
+            'id' => 'required|integer|min:1',
+            'custom_token' => 'nullable|string|min:16|max:255|regex:/\A[\x21-\x7e]+\z/',
+        ]);
         $key = ServerAccessKey::findOrFail($params['id']);
-        $token = 'sak_' . bin2hex(random_bytes(32));
+        $token = ServerKeyService::issueToken($params['custom_token'] ?? null);
         $key->token_hash = hash('sha256', $token);
         $key->save();
         return response(['token' => $token])->header('Cache-Control', 'no-store');

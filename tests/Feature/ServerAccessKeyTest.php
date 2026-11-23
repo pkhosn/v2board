@@ -195,6 +195,66 @@ class ServerAccessKeyTest extends TestCase
         $this->getJson('/api/v2/server/config?' . $params)->assertForbidden();
     }
 
+    public function testAutomaticAndCustomTokensAreShortAndLegacyTokensStillWork()
+    {
+        $controller = new ServerKeyController();
+        $auto = $this->createKey(['config']);
+        $this->assertMatchesRegularExpression('/\A[a-f0-9]{32}\z/', $auto['token']);
+        $custom = 'Custom-Service-0123456789';
+        $created = $controller->save($this->request(['name' => 'Custom', 'permissions' => ['user'], 'custom_token' => $custom]))->getOriginalContent();
+        $this->assertSame($custom, $created['token']);
+        ServerKeyService::authorize($this->request(['token' => $custom]), 'user');
+        $model = ServerAccessKey::find($auto['data']->id);
+        $legacy = 'sak_' . str_repeat('b', 64);
+        $model->token_hash = hash('sha256', $legacy);
+        $model->save();
+        ServerKeyService::authorize($this->request(['token' => $legacy]), 'config');
+        $replacement = 'Replacement-0123456789';
+        $result = $controller->rotate($this->request(['id' => $model->id, 'custom_token' => $replacement]))->getOriginalContent();
+        $this->assertSame($replacement, $result['token']);
+        $this->denied($legacy, 'config');
+        ServerKeyService::authorize($this->request(['token' => $replacement]), 'config');
+        $this->assertSame(['config'], $model->fresh()->permissions);
+        $this->assertTrue($model->fresh()->enabled);
+        $rotated = $controller->rotate($this->request(['id' => $model->id]))->getOriginalContent()['token'];
+        $this->assertMatchesRegularExpression('/\A[a-f0-9]{32}\z/', $rotated);
+        $this->denied($replacement, 'config');
+    }
+
+    public function testInvalidOrDuplicateCustomTokensFailWithoutChangingExistingKeys()
+    {
+        $controller = new ServerKeyController();
+        $existing = $this->createKey(['config']);
+        foreach (['short', 'valid-0123456789 space', "valid-0123456789\n", str_repeat('a', 256), ['bad'], $existing['token'], 'original-master'] as $custom) {
+            // Make the original key long enough to test collision separately from min length validation.
+            config(['v2board.server_token' => $custom === 'original-master' ? 'original-master-long' : 'original-master']);
+            if ($custom === 'original-master') $custom = 'original-master-long';
+            foreach (['save', 'rotate'] as $action) {
+                $params = ['custom_token' => $custom, 'name' => 'Rejected', 'permissions' => []];
+                if ($action === 'rotate') $params['id'] = $existing['data']->id;
+                try {
+                    $controller->$action($this->request($params));
+                    $this->fail('Invalid or duplicate key accepted');
+                } catch (ValidationException $exception) {
+                    $this->assertArrayHasKey('custom_token', $exception->errors());
+                }
+            }
+            $this->assertSame(hash('sha256', $existing['token']), ServerAccessKey::find($existing['data']->id)->token_hash);
+        }
+        $this->assertSame(1, ServerAccessKey::count());
+    }
+
+    public function testHttpCustomKeyWhitespaceIsRejectedAndBlankUsesAutomaticToken()
+    {
+        $prefix = '/api/v1/' . config('v2board.secure_path', config('v2board.frontend_admin_path', hash('crc32b', config('app.key')))) . '/server/key/';
+        Cache::put('test-custom-admin', ['id' => 1, 'is_admin' => 1], 60);
+        $this->withHeaders(['Authorization' => 'test-custom-admin'])
+            ->postJson($prefix . 'save', ['name' => 'Invalid', 'permissions' => [], 'custom_token' => '  Custom-0123456789  '])->assertStatus(422);
+        $response = $this->postJson($prefix . 'save', ['name' => 'Automatic', 'permissions' => [], 'custom_token' => ''])->assertOk();
+        $this->assertMatchesRegularExpression('/\A[a-f0-9]{32}\z/', $response->json('token'));
+        Cache::forget('test-custom-admin');
+    }
+
     public function testAuthenticatedManagementApiAndOrdinaryUserRejection()
     {
         $prefix = '/api/v1/' . config('v2board.secure_path', config('v2board.frontend_admin_path', hash('crc32b', config('app.key')))) . '/server/key/';
@@ -205,7 +265,7 @@ class ServerAccessKeyTest extends TestCase
         $this->withHeaders(['Authorization' => 'test-user-session'])->getJson($prefix . 'fetch')->assertForbidden();
         $created = $this->withHeaders(['Authorization' => 'test-admin-session'])
             ->postJson($prefix . 'save', ['name' => 'HTTP key', 'permissions' => ['user', 'alive']])->assertOk()->json();
-        $this->assertStringStartsWith('sak_', $created['token']);
+        $this->assertMatchesRegularExpression('/\A[a-f0-9]{32}\z/', $created['token']);
         $this->assertSame(['user', 'alive'], $created['data']['permissions']);
         $this->assertArrayNotHasKey('token_hash', $created['data']);
         $this->assertArrayNotHasKey('nodes', $created['data']);
