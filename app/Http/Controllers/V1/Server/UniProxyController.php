@@ -20,13 +20,7 @@ class UniProxyController extends Controller
 
     public function __construct(Request $request)
     {
-        $token = $request->input('token');
-        if (empty($token)) {
-            abort(500, 'token is null');
-        }
-        if ($token !== config('v2board.server_token')) {
-            abort(500, 'token is error');
-        }
+        \App\Services\ServerKeyService::authorize($request, $request->input('node_type'));
         $this->nodeType = $request->input('node_type');
         if ($this->nodeType === 'v2ray') $this->nodeType = 'vmess';
         if ($this->nodeType === 'hysteria2') $this->nodeType = 'hysteria';

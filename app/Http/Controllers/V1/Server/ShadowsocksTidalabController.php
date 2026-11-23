@@ -18,13 +18,7 @@ class ShadowsocksTidalabController extends Controller
 {
     public function __construct(Request $request)
     {
-        $token = $request->input('token');
-        if (empty($token)) {
-            abort(500, 'token is null');
-        }
-        if ($token !== config('v2board.server_token')) {
-            abort(500, 'token is error');
-        }
+        \App\Services\ServerKeyService::authorize($request, 'shadowsocks');
     }
 
     // 后端获取用户

@@ -28,6 +28,7 @@
 
 <body>
 <div id="root"></div>
+<a href="/{{ $secure_path }}/server-keys" style="position:fixed;bottom:16px;right:20px;z-index:1000;background:#fff;padding:8px 12px;border:1px solid #ddd;border-radius:4px">第三方通信密钥</a>
 <script src="/assets/admin/vendors.async.js?v={{$version}}"></script>
 <script src="/assets/admin/components.async.js?v={{$version}}"></script>
 <script src="/assets/admin/umi.js?v={{$version}}"></script>

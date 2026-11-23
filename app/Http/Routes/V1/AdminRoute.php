@@ -11,6 +11,12 @@ class AdminRoute
             'prefix' => config('v2board.secure_path', config('v2board.frontend_admin_path', hash('crc32b', config('app.key')))),
             'middleware' => ['admin', 'log'],
         ], function ($router) {
+            $router->get('/server/key/fetch', 'V1\\Admin\\ServerKeyController@fetch');
+            $router->get('/server/key/nodes', 'V1\\Admin\\ServerKeyController@nodes');
+            $router->post('/server/key/save', 'V1\\Admin\\ServerKeyController@save');
+            $router->post('/server/key/update', 'V1\\Admin\\ServerKeyController@update');
+            $router->post('/server/key/rotate', 'V1\\Admin\\ServerKeyController@rotate');
+            $router->post('/server/key/drop', 'V1\\Admin\\ServerKeyController@drop');
             // Config
             $router->get ('/config/fetch', 'V1\\Admin\\ConfigController@fetch');
             $router->post('/config/save', 'V1\\Admin\\ConfigController@save');

@@ -15,25 +15,7 @@ class ServerController extends Controller
 
     public function __construct(Request $request)
     {
-        $token = $request->input('token');
-
-        // token 为空（业务失败，不抛异常）
-        if (empty($token)) {
-            response()->json([
-                'status' => 'fail',
-                'message' => 'token is null'
-            ], 200)->send();
-            exit;
-        }
-
-        // token 错误
-        if ($token !== config('v2board.server_token')) {
-            response()->json([
-                'status' => 'fail',
-                'message' => 'token is error'
-            ], 200)->send();
-            exit;
-        }
+        \App\Services\ServerKeyService::authorize($request, 'v2node');
 
         $this->nodeId = $request->input('node_id');
         $this->serverService = new ServerService();
