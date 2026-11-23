@@ -32,7 +32,7 @@ class VlessAlpnTest extends TestCase
         foreach (['v2_server_vless', 'v2_server_v2node'] as $name) {
             Schema::create($name, function (Blueprint $table) {
                 $table->increments('id');
-                foreach (['group_id', 'route_id', 'name', 'host', 'port', 'server_port', 'tls', 'tls_settings', 'flow', 'network', 'network_settings', 'rate', 'protocol', 'disable_sni', 'zero_rtt_handshake'] as $column) {
+                foreach (['group_id', 'route_id', 'name', 'host', 'port', 'server_port', 'tls', 'tls_settings', 'flow', 'network', 'network_settings', 'rate', 'protocol', 'disable_sni', 'zero_rtt_handshake', 'up_mbps', 'down_mbps', 'obfs_password'] as $column) {
                     $table->text($column)->nullable();
                 }
                 $table->integer('created_at')->nullable();
