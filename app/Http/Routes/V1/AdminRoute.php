@@ -12,7 +12,6 @@ class AdminRoute
             'middleware' => ['admin', 'log'],
         ], function ($router) {
             $router->get('/server/key/fetch', 'V1\\Admin\\ServerKeyController@fetch');
-            $router->get('/server/key/nodes', 'V1\\Admin\\ServerKeyController@nodes');
             $router->post('/server/key/save', 'V1\\Admin\\ServerKeyController@save');
             $router->post('/server/key/update', 'V1\\Admin\\ServerKeyController@update');
             $router->post('/server/key/rotate', 'V1\\Admin\\ServerKeyController@rotate');

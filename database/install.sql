@@ -593,6 +593,7 @@ CREATE TABLE IF NOT EXISTS `v2_server_access_key` (
   `name` varchar(100) NOT NULL,
   `token_hash` char(64) NOT NULL,
   `nodes` text NOT NULL,
+  `permissions` text NULL,
   `enabled` tinyint NOT NULL DEFAULT 1,
   `created_at` int NOT NULL,
   `updated_at` int NOT NULL,

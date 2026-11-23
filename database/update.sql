@@ -864,9 +864,12 @@ CREATE TABLE IF NOT EXISTS `v2_server_access_key` (
   `name` varchar(100) NOT NULL,
   `token_hash` char(64) NOT NULL,
   `nodes` text NOT NULL,
+  `permissions` text NULL,
   `enabled` tinyint NOT NULL DEFAULT 1,
   `created_at` int NOT NULL,
   `updated_at` int NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `token_hash` (`token_hash`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+ALTER TABLE `v2_server_access_key` ADD `permissions` text NULL AFTER `nodes`;

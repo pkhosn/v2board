@@ -7,8 +7,8 @@ use App\Models\ServerAccessKey;
 use App\Services\ServerKeyService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -26,17 +26,11 @@ class ServerAccessKeyTest extends TestCase
             $table->string('name');
             $table->string('token_hash')->unique();
             $table->text('nodes');
+            $table->text('permissions')->nullable();
             $table->boolean('enabled');
             $table->integer('created_at');
             $table->integer('updated_at');
         });
-        foreach (ServerKeyService::TYPES as $type) {
-            Schema::create('v2_server_' . $type, function (Blueprint $table) {
-                $table->increments('id');
-                $table->string('name');
-            });
-            DB::table('v2_server_' . $type)->insert(['id' => 1, 'name' => 'Test node']);
-        }
     }
 
     protected function tearDown(): void
@@ -50,120 +44,175 @@ class ServerAccessKeyTest extends TestCase
         return Request::create('/test', 'POST', $params);
     }
 
-    private function createKey($name, $nodes)
+    private function createKey($permissions = ['config'])
     {
-        return (new ServerKeyController())->save($this->request(['name' => $name, 'nodes' => $nodes]))->getOriginalContent();
+        return (new ServerKeyController())->save($this->request(['name' => 'Service', 'permissions' => $permissions]))->getOriginalContent();
     }
 
-    private function denied($token, $type, $node)
+    private function denied($token, $permission)
     {
         try {
-            ServerKeyService::authorize($this->request(['token' => $token, 'node_id' => $node]), $type);
-            $this->fail('Unauthorized access accepted');
+            ServerKeyService::authorize($this->request(['token' => $token, 'node_id' => 9999]), $permission);
+            $this->fail('Unauthorized operation accepted');
         } catch (HttpException $exception) {
             $this->assertSame(403, $exception->getStatusCode());
         }
     }
 
-    public function testIndependentKeysRotateDisableDeleteWithoutAffectingOthers()
+    public function testAllPermissionCombinationsAndNoNodeRestrictions()
+    {
+        foreach (array_keys(ServerKeyService::PERMISSIONS) as $allowed) {
+            $key = $this->createKey([$allowed]);
+            foreach (array_keys(ServerKeyService::PERMISSIONS) as $operation) {
+                if ($operation === $allowed) {
+                    // Authorization is independent of node ID/type; downstream controllers still validate nodes.
+                    foreach ([['node_id' => 1, 'node_type' => 'vmess'], ['node_id' => 999, 'node_type' => 'vless']] as $node) {
+                        ServerKeyService::authorize($this->request($node + ['token' => $key['token']]), $operation);
+                    }
+                    $this->assertTrue(true);
+                } else {
+                    $this->denied($key['token'], $operation);
+                }
+            }
+            $this->denied($key['token'], 'unknown');
+        }
+        $key = $this->createKey([]);
+        foreach (array_keys(ServerKeyService::PERMISSIONS) as $operation) $this->denied($key['token'], $operation);
+    }
+
+    public function testIndependentKeysRotateDisableDeleteAndEditPermissionsImmediately()
     {
         $controller = new ServerKeyController();
-        $a = $this->createKey('Service A', ['vmess:1']);
-        $b = $this->createKey('Service B', ['vless:1']);
+        $a = $this->createKey(['config']);
+        $b = $this->createKey(['user']);
         $id = $a['data']->id;
         $this->assertNotSame($a['token'], $b['token']);
         $this->assertSame(hash('sha256', $a['token']), ServerAccessKey::find($id)->token_hash);
         $this->assertArrayNotHasKey('token_hash', $a['data']->toArray());
+        $this->assertArrayNotHasKey('nodes', $a['data']->toArray());
         $this->assertStringNotContainsString($a['token'], $controller->fetch()->getContent());
-        ServerKeyService::authorize($this->request(['token' => $a['token'], 'node_id' => 1]), 'v2ray');
         $controller->update($this->request(['id' => $id, 'enabled' => false]));
-        $this->denied($a['token'], 'vmess', 1);
-        ServerKeyService::authorize($this->request(['token' => $b['token'], 'node_id' => 1]), 'vless');
+        $this->denied($a['token'], 'config');
+        ServerKeyService::authorize($this->request(['token' => $b['token']]), 'user');
         $controller->update($this->request(['id' => $id, 'enabled' => true]));
+        $updated = $controller->save($this->request(['id' => $id, 'name' => 'Changed', 'permissions' => ['alive']]))->getOriginalContent();
+        $this->assertNull($updated['token']);
+        $this->denied($a['token'], 'config');
+        ServerKeyService::authorize($this->request(['token' => $a['token']]), 'alive');
         $rotated = $controller->rotate($this->request(['id' => $id]))->getOriginalContent()['token'];
-        $this->denied($a['token'], 'vmess', 1);
-        ServerKeyService::authorize($this->request(['token' => $rotated, 'node_id' => 1]), 'vmess');
+        $this->denied($a['token'], 'alive');
+        ServerKeyService::authorize($this->request(['token' => $rotated]), 'alive');
         $controller->drop($this->request(['id' => $id]));
-        $this->denied($rotated, 'vmess', 1);
-        ServerKeyService::authorize($this->request(['token' => $b['token'], 'node_id' => 1]), 'vless');
-        ServerKeyService::authorize($this->request(['token' => 'original-master']), 'any-type');
+        $this->denied($rotated, 'alive');
+        ServerKeyService::authorize($this->request(['token' => $b['token']]), 'user');
         $this->assertSame(1, ServerAccessKey::count());
     }
 
-    public function testExactScopeAndMalformedInputsAreRejected()
+    public function testLegacyKeysRequireManualReauthorizationAndMasterRemainsCompatible()
     {
-        $key = $this->createKey('Restricted', ['vmess:1', 'hysteria:1']);
-        foreach ([['vless', 1], ['vmess', 2], ['vmess', '01'], ['vmess', ['1']], [['vmess'], 1], ['vmess', '1x']] as $case) {
-            $this->denied($key['token'], $case[0], $case[1]);
+        $key = $this->createKey(['config']);
+        $model = ServerAccessKey::find($key['data']->id);
+        $model->permissions = null;
+        $model->nodes = ['vmess:1'];
+        $model->save();
+        $this->denied($key['token'], 'config');
+        $this->assertSame(['vmess:1'], $model->fresh()->nodes);
+        (new ServerKeyController())->save($this->request(['id' => $model->id, 'name' => 'Reviewed', 'permissions' => ['config']]));
+        ServerKeyService::authorize($this->request(['token' => $key['token'], 'node_id' => 999]), 'config');
+        $this->assertSame([], $model->fresh()->nodes);
+        Schema::drop('v2_server_access_key');
+        foreach (array_keys(ServerKeyService::PERMISSIONS) as $operation) {
+            ServerKeyService::authorize($this->request(['token' => 'original-master']), $operation);
         }
-        foreach ([null, '', [], 'wrong', 'sak_' . str_repeat('a', 64)] as $token) $this->denied($token, 'vmess', 1);
-        ServerKeyService::authorize($this->request(['token' => $key['token'], 'node_id' => 1]), 'hysteria2');
         $this->assertTrue(true);
     }
 
-    public function testEditingScopeDoesNotRotateTokenAndInvalidScopeFails()
+    public function testInvalidPermissionsAndMalformedTokensAreRejected()
     {
-        $key = $this->createKey('Restricted', ['vmess:1']);
-        $controller = new ServerKeyController();
-        $updated = $controller->save($this->request(['id' => $key['data']->id, 'name' => 'Renamed', 'nodes' => ['vless:1']]))->getOriginalContent();
-        $this->assertNull($updated['token']);
-        $this->denied($key['token'], 'vmess', 1);
-        ServerKeyService::authorize($this->request(['token' => $key['token'], 'node_id' => 1]), 'vless');
-        foreach ([[], ['vmess:2'], ['vmess:01'], ['unknown:1'], ['vmess:1', 'vmess:1']] as $nodes) {
+        foreach ([null, '', [], ['bad'], 'wrong', 'sak_' . str_repeat('a', 64)] as $token) $this->denied($token, 'config');
+        foreach ([null, 'config', ['unknown'], ['config', 'config'], [1], [['config']]] as $permissions) {
             try {
-                $this->createKey('Invalid', $nodes);
-                $this->fail('Invalid scope accepted');
+                $this->createKey($permissions);
+                $this->fail('Invalid permissions accepted');
             } catch (ValidationException $exception) {
                 $this->assertNotEmpty($exception->errors());
             }
         }
-        $this->assertCount(8, $controller->nodes()->getOriginalContent()['data']);
+        try {
+            (new ServerKeyController())->save($this->request(['name' => 'Missing']));
+            $this->fail('Omitted permissions accepted');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('permissions', $exception->errors());
+        }
     }
 
-    public function testEveryNodeControllerRejectsOutOfScopeBeforeLookingUpNode()
+    public function testEveryNodeActionRejectsUnselectedOperationBeforeSideEffects()
     {
-        $key = $this->createKey('Restricted', ['vmess:1']);
-        foreach ([
-            'App\\Http\\Controllers\\V1\\Server\\UniProxyController',
-            'App\\Http\\Controllers\\V1\\Server\\DeepbworkController',
-            'App\\Http\\Controllers\\V1\\Server\\TrojanTidalabController',
-            'App\\Http\\Controllers\\V1\\Server\\ShadowsocksTidalabController',
-            'App\\Http\\Controllers\\V2\\Server\\ServerController',
-        ] as $class) {
-            try {
-                new $class($this->request(['token' => $key['token'], 'node_id' => 2, 'node_type' => 'vmess']));
-                $this->fail('Controller did not enforce scope');
-            } catch (HttpException $exception) {
-                $this->assertSame(403, $exception->getStatusCode());
+        $key = $this->createKey([]);
+        $classes = [
+            'V1\\Server\\UniProxyController' => ['user', 'push', 'config', 'alivelist', 'alive'],
+            'V1\\Server\\DeepbworkController' => ['user', 'submit', 'config'],
+            'V1\\Server\\TrojanTidalabController' => ['user', 'submit', 'config'],
+            'V1\\Server\\ShadowsocksTidalabController' => ['user', 'submit'],
+            'V2\\Server\\ServerController' => ['config'],
+        ];
+        foreach ($classes as $class => $actions) {
+            $reflection = new \ReflectionClass('App\\Http\\Controllers\\' . $class);
+            foreach ($actions as $action) {
+                $controller = $reflection->newInstanceWithoutConstructor();
+                try {
+                    $controller->$action($this->request(['token' => $key['token']]));
+                    $this->fail('Action skipped permission check: ' . $class . ':' . $action);
+                } catch (HttpException $exception) {
+                    $this->assertSame(403, $exception->getStatusCode());
+                }
             }
         }
     }
 
-    public function testManagementRoutesRequireAdministratorAndMasterNeedsNoNewTable()
+    public function testLegacySubmitMapsToTrafficPermission()
     {
-        $prefix = '/api/v1/' . config('v2board.secure_path', config('v2board.frontend_admin_path', hash('crc32b', config('app.key')))) . '/server/key/';
-        $this->getJson($prefix . 'fetch')->assertForbidden();
-        foreach (['save', 'update', 'rotate', 'drop'] as $action) $this->postJson($prefix . $action, [])->assertForbidden();
-        Schema::drop('v2_server_access_key');
-        ServerKeyService::authorize($this->request(['token' => 'original-master']), 'vmess');
-        $this->assertTrue(true);
+        $key = $this->createKey(['push']);
+        // No real server table exists: reaching the lookup proves the operation check passed.
+        foreach (['DeepbworkController', 'TrojanTidalabController', 'ShadowsocksTidalabController'] as $name) {
+            $controller = (new \ReflectionClass('App\\Http\\Controllers\\V1\\Server\\' . $name))->newInstanceWithoutConstructor();
+            try {
+                $controller->submit($this->request(['token' => $key['token'], 'node_id' => 1]));
+                $this->fail('Expected test database lookup failure');
+            } catch (\Illuminate\Database\QueryException $exception) {
+                $this->assertStringContainsString('no such table', $exception->getMessage());
+            }
+        }
+    }
+
+    public function testHttpRoutesRejectUnselectedAndUnknownActions()
+    {
+        $key = $this->createKey(['user']);
+        $params = http_build_query(['token' => $key['token'], 'node_type' => 'vmess', 'node_id' => 1]);
+        foreach (['config', 'push', 'alivelist', 'alive', 'getMiddleware'] as $action) {
+            $this->getJson('/api/v1/server/UniProxy/' . $action . '?' . $params)->assertForbidden();
+        }
+        $this->getJson('/api/v2/server/config?' . $params)->assertForbidden();
     }
 
     public function testAuthenticatedManagementApiAndOrdinaryUserRejection()
     {
         $prefix = '/api/v1/' . config('v2board.secure_path', config('v2board.frontend_admin_path', hash('crc32b', config('app.key')))) . '/server/key/';
+        $this->getJson($prefix . 'fetch')->assertForbidden();
+        foreach (['save', 'update', 'rotate', 'drop'] as $action) $this->postJson($prefix . $action, [])->assertForbidden();
         Cache::put('test-admin-session', ['id' => 1, 'is_admin' => 1], 60);
         Cache::put('test-user-session', ['id' => 2, 'is_admin' => 0], 60);
         $this->withHeaders(['Authorization' => 'test-user-session'])->getJson($prefix . 'fetch')->assertForbidden();
         $created = $this->withHeaders(['Authorization' => 'test-admin-session'])
-            ->postJson($prefix . 'save', ['name' => 'HTTP key', 'nodes' => ['vless:1']])->assertOk()->json();
+            ->postJson($prefix . 'save', ['name' => 'HTTP key', 'permissions' => ['user', 'alive']])->assertOk()->json();
         $this->assertStringStartsWith('sak_', $created['token']);
+        $this->assertSame(['user', 'alive'], $created['data']['permissions']);
         $this->assertArrayNotHasKey('token_hash', $created['data']);
-        $this->getJson($prefix . 'nodes')->assertOk()->assertJsonCount(8, 'data');
+        $this->assertArrayNotHasKey('nodes', $created['data']);
         $this->getJson($prefix . 'fetch')->assertOk()->assertJsonCount(1, 'data');
         $id = $created['data']['id'];
         $this->postJson($prefix . 'update', ['id' => $id, 'enabled' => false])->assertOk();
-        $this->denied($created['token'], 'vless', 1);
+        $this->denied($created['token'], 'user');
         $this->postJson($prefix . 'rotate', ['id' => $id])->assertOk();
         $this->postJson($prefix . 'drop', ['id' => $id])->assertOk();
         Cache::forget('test-admin-session');

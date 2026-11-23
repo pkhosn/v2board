@@ -5577,6 +5577,99 @@
           , f = n.n(h)
           , d = n("Bl7J")
           , p = n("/MKj");
+        var KeyDrawer = (n("bbsP"), n("/wGt")).a,
+            KeyTable = (n("g9YV"), n("wCAj")).a,
+            KeyCheckbox = (n("sRBo"), n("kaz8")).a,
+            KeyModal = (n("2qtc"), n("kLXV")).a,
+            KeyButton = o.a,
+            KeyPermissions = [
+                {value: "config", label: "读取节点配置", description: "端口、协议、TLS 等配置，可能包含服务端私钥"},
+                {value: "user", label: "读取节点用户", description: "节点可用用户的 UUID、限速和设备限制"},
+                {value: "push", label: "上报用户流量", description: "提交上传与下载流量，影响用户流量统计"},
+                {value: "alivelist", label: "读取在线统计", description: "读取用户在线设备或连接数量"},
+                {value: "alive", label: "上报在线信息", description: "提交在线 IP 等数据，参与设备限制统计"}
+            ];
+        class ServerKeyManager extends f.a.Component {
+            constructor(props) {
+                super(props);
+                this.state = {visible: false, loading: false, busy: false, keys: [], editor: null, token: "", error: ""};
+            }
+            async api(action, params) {
+                const response = await fetch("/api/v1/" + window.settings.secure_path + "/server/key/" + action, {
+                    method: params ? "POST" : "GET",
+                    headers: {"Content-Type": "application/json", "Accept": "application/json", "Authorization": localStorage.getItem("authorization") || ""},
+                    ...(params ? {body: JSON.stringify(params)} : {})
+                });
+                const result = await response.json();
+                if (!response.ok) {
+                    const validation = result.errors ? Object.values(result.errors).flat().join("；") : "";
+                    throw new Error(validation || result.message || "操作失败，请重试");
+                }
+                return result;
+            }
+            async refresh() {
+                this.setState({loading: true});
+                try {this.setState({keys: (await this.api("fetch")).data});}
+                finally {this.setState({loading: false});}
+            }
+            async run(callback) {
+                if (this.state.busy) return;
+                this.setState({busy: true, error: ""});
+                try {await callback();}
+                catch (error) {this.setState({error: error.message});}
+                finally {this.setState({busy: false});}
+            }
+            open() {
+                this.setState({visible: true, token: "", error: "", editor: null});
+                this.run(()=>this.refresh());
+            }
+            async save() {
+                const editor = this.state.editor;
+                if (!editor.name.trim()) {this.setState({error: "请填写密钥名称"}); return;}
+                const result = await this.api("save", editor);
+                this.setState({editor: null, token: result.token || this.state.token});
+                await this.refresh();
+            }
+            confirm(title, callback) {
+                KeyModal.confirm({title, content: "此操作仅影响这把密钥，不影响原通信密钥和其他密钥。", okText: "确定", cancelText: "取消", onOk: ()=>this.run(callback)});
+            }
+            render() {
+                const h = f.a.createElement, state = this.state;
+                const columns = [
+                    {title: "名称", dataIndex: "name", key: "name"},
+                    {title: "允许的操作", key: "permissions", render: (value, key)=>Array.isArray(key.permissions) ? KeyPermissions.filter(p=>key.permissions.includes(p.value)).map(p=>p.label).join("、") || "未授权任何操作" : "待设置操作权限"},
+                    {title: "状态", key: "enabled", render: (value, key)=>key.enabled ? "启用" : "禁用"},
+                    {title: "操作", key: "actions", render: (value, key)=>h("div", null,
+                        h(KeyButton, {size: "small", disabled: state.busy, onClick: ()=>this.setState({editor: {id: key.id, name: key.name, permissions: key.permissions || []}, error: "", token: ""})}, "编辑"),
+                        h(KeyButton, {size: "small", disabled: state.busy, onClick: ()=>this.run(async ()=>{await this.api("update", {id: key.id, enabled: !key.enabled}); await this.refresh();})}, key.enabled ? "禁用" : "启用"),
+                        h(KeyButton, {size: "small", disabled: state.busy, onClick: ()=>this.confirm("重新生成后，旧密钥立即失效。确定继续？", async ()=>{const result = await this.api("rotate", {id: key.id}); this.setState({token: result.token}); await this.refresh();})}, "重新生成"),
+                        h(KeyButton, {size: "small", type: "danger", disabled: state.busy, onClick: ()=>this.confirm("确定删除这把通信密钥？", async ()=>{await this.api("drop", {id: key.id}); this.setState({token: ""}); await this.refresh();})}, "删除"))}
+                ];
+                return h(f.a.Fragment, null,
+                    h(KeyButton, {style: {marginTop: 10}, onClick: ()=>this.open()}, "管理第三方密钥"),
+                    h(KeyDrawer, {title: "第三方通信密钥", width: Math.min(960, window.innerWidth), visible: state.visible, destroyOnClose: true,
+                        onClose: ()=>this.setState({visible: false, editor: null, token: "", error: ""})},
+                        h("p", {className: "text-muted"}, "原通信密钥保留全部权限。第三方密钥仅允许勾选的操作，适用于全部节点。"),
+                        state.error && h("div", {className: "alert alert-danger", role: "alert"}, state.error),
+                        state.token && h("div", {className: "alert alert-success"},
+                            h("strong", null, "新密钥仅本次显示，请复制保存"),
+                            h(a.a.TextArea, {value: state.token, readOnly: true, rows: 2, style: {marginTop: 8}, onFocus: event=>event.target.select()}),
+                            h(KeyButton, {size: "small", style: {marginTop: 8}, onClick: ()=>this.setState({token: ""})}, "关闭并清除")),
+                        state.editor ? h("div", {className: "block block-bordered"},
+                            h("div", {className: "block-header block-header-default"}, h("h3", {className: "block-title"}, state.editor.id ? "编辑密钥" : "新增密钥")),
+                            h("div", {className: "block-content"},
+                                h("div", {className: "form-group"}, h("label", null, "名称"), h(a.a, {maxLength: 100, value: state.editor.name, placeholder: "例如：第三方服务 A", onChange: event=>this.setState({editor: {...state.editor, name: event.target.value}})})),
+                                h("div", {className: "form-group"}, h("label", null, "允许的操作"),
+                                    KeyPermissions.map(permission=>h("div", {key: permission.value, style: {marginBottom: 12}},
+                                        h(KeyCheckbox, {checked: state.editor.permissions.includes(permission.value), onChange: event=>this.setState({editor: {...state.editor, permissions: event.target.checked ? [...state.editor.permissions, permission.value] : state.editor.permissions.filter(p=>p!==permission.value)}})}, permission.label),
+                                        h("div", {className: "text-muted", style: {marginLeft: 24, fontSize: 12}}, permission.description))),
+                                    h("p", {className: "text-muted"}, "未勾选的操作将返回拒绝访问；全部取消将禁止所有操作。")),
+                                h("div", {className: "form-group"}, h(KeyButton, {type: "primary", loading: state.busy, onClick: ()=>this.run(()=>this.save())}, "保存"),
+                                    h(KeyButton, {disabled: state.busy, style: {marginLeft: 8}, onClick: ()=>this.setState({editor: null, error: ""})}, "取消")))) :
+                            h(KeyButton, {type: "primary", disabled: state.busy, style: {marginBottom: 16}, onClick: ()=>this.setState({editor: {name: "", permissions: []}, token: "", error: ""})}, "新增密钥"),
+                        h(KeyTable, {rowKey: "id", dataSource: state.keys, columns, loading: state.loading, pagination: {pageSize: 10}, scroll: {x: 760}, size: "middle"})))
+            }
+        }
         class m extends f.a.Component {
             render() {
                 return f.a.createElement("div", {
@@ -6244,7 +6337,7 @@
                     placeholder: "\u8bf7\u8f93\u5165",
                     defaultValue: u.server_token,
                     onChange: e=>this.set("server", "server_token", e.target.value)
-                }))), f.a.createElement("div", {
+                }), f.a.createElement(ServerKeyManager, null))), f.a.createElement("div", {
                     className: ""
                 }, f.a.createElement(m, {
                     title: "\u8282\u70b9\u62c9\u53d6\u52a8\u4f5c\u8f6e\u8be2\u95f4\u9694",

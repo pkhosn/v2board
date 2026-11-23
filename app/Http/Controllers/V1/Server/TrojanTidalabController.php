@@ -21,12 +21,13 @@ class TrojanTidalabController extends Controller
     CONST TROJAN_CONFIG = '{"run_type":"server","local_addr":"0.0.0.0","local_port":443,"remote_addr":"www.taobao.com","remote_port":80,"password":[],"ssl":{"cert":"server.crt","key":"server.key","sni":"domain.com"},"api":{"enabled":true,"api_addr":"127.0.0.1","api_port":10000}}';
     public function __construct(Request $request)
     {
-        \App\Services\ServerKeyService::authorize($request, 'trojan');
+        \App\Services\ServerKeyService::authorize($request);
     }
 
     // 后端获取用户
     public function user(Request $request)
     {
+        \App\Services\ServerKeyService::authorize($request, 'user');
         ini_set('memory_limit', -1);
         $nodeId = $request->input('node_id');
         $server = ServerTrojan::find($nodeId);
@@ -57,6 +58,7 @@ class TrojanTidalabController extends Controller
     // 后端提交数据
     public function submit(Request $request)
     {
+        \App\Services\ServerKeyService::authorize($request, 'push');
         // Log::info('serverSubmitData:' . $request->input('node_id') . ':' . request()->getContent() ?: json_encode($_POST));
         $server = ServerTrojan::find($request->input('node_id'));
         if (!$server) {
@@ -85,6 +87,7 @@ class TrojanTidalabController extends Controller
     // 后端获取配置
     public function config(Request $request)
     {
+        \App\Services\ServerKeyService::authorize($request, 'config');
         $nodeId = $request->input('node_id');
         $localPort = $request->input('local_port');
         if (empty($nodeId) || empty($localPort)) {

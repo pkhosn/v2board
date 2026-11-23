@@ -5,9 +5,7 @@ namespace App\Http\Controllers\V1\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\ServerAccessKey;
 use App\Services\ServerKeyService;
-use App\Services\ServerService;
 use Illuminate\Http\Request;
-use Illuminate\Validation\ValidationException;
 
 class ServerKeyController extends Controller
 {
@@ -16,37 +14,18 @@ class ServerKeyController extends Controller
         return response(['data' => ServerAccessKey::orderBy('id', 'desc')->get()]);
     }
 
-    public function nodes()
-    {
-        $nodes = [];
-        foreach (ServerKeyService::TYPES as $type) {
-            $model = 'App\\Models\\Server' . ucfirst($type);
-            foreach ($model::select(['id', 'name'])->orderBy('id')->get() as $server) {
-                $nodes[] = ['value' => $type . ':' . $server->id, 'name' => $server->name];
-            }
-        }
-        return response(['data' => $nodes]);
-    }
-
     public function save(Request $request)
     {
         $params = $request->validate([
             'id' => 'sometimes|integer|min:1',
             'name' => 'required|string|max:100',
-            'nodes' => 'required|array|min:1|max:1000',
-            'nodes.*' => 'required|string|distinct',
+            'permissions' => 'present|array|max:5',
+            'permissions.*' => 'required|string|distinct|in:' . implode(',', array_keys(ServerKeyService::PERMISSIONS)),
         ]);
-        foreach ($params['nodes'] as $node) {
-            $parts = explode(':', $node);
-            if (count($parts) !== 2 || !in_array($parts[0], ServerKeyService::TYPES, true)
-                || !preg_match('/\A[1-9][0-9]*\z/', $parts[1])
-                || !(new ServerService())->getServer($parts[1], $parts[0])) {
-                throw ValidationException::withMessages(['nodes' => '请选择有效的节点类型与 ID']);
-            }
-        }
         $key = isset($params['id']) ? ServerAccessKey::findOrFail($params['id']) : new ServerAccessKey();
         $key->name = $params['name'];
-        $key->nodes = array_values($params['nodes']);
+        $key->permissions = array_values($params['permissions']);
+        $key->nodes = [];
         $token = null;
         if (!$key->exists) {
             $token = 'sak_' . bin2hex(random_bytes(32));

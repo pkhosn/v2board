@@ -20,7 +20,7 @@ class UniProxyController extends Controller
 
     public function __construct(Request $request)
     {
-        \App\Services\ServerKeyService::authorize($request, $request->input('node_type'));
+        \App\Services\ServerKeyService::authorize($request);
         $this->nodeType = $request->input('node_type');
         if ($this->nodeType === 'v2ray') $this->nodeType = 'vmess';
         if ($this->nodeType === 'hysteria2') $this->nodeType = 'hysteria';
@@ -33,6 +33,7 @@ class UniProxyController extends Controller
     // 后端获取用户
     public function user(Request $request)
     {
+        \App\Services\ServerKeyService::authorize($request, 'user');
         ini_set('memory_limit', -1);
         Cache::put(CacheKey::get('SERVER_' . strtoupper($this->nodeType) . '_LAST_CHECK_AT', $this->nodeInfo->id), time(), 3600);
         $users = $this->serverService->getAvailableUsers($this->nodeInfo->group_id)
@@ -65,6 +66,7 @@ class UniProxyController extends Controller
     // 后端提交数据
     public function push(Request $request)
     {
+        \App\Services\ServerKeyService::authorize($request, 'push');
         $data = $request->json()->all();
         if (empty($data)) {
             $data = $_POST;
@@ -88,6 +90,7 @@ class UniProxyController extends Controller
     // 后端获取在线数据
     public function alivelist(Request $request)
     {
+        \App\Services\ServerKeyService::authorize($request, 'alivelist');
         $alive = Cache::remember('ALIVE_LIST', 60, function () {
             $userService = new UserService();
             $users = $userService->getDeviceLimitedUsers();
@@ -119,6 +122,7 @@ class UniProxyController extends Controller
     // 后端提交在线数据
     public function alive(Request $request)
     {
+        \App\Services\ServerKeyService::authorize($request, 'alive');
         $data = $request->json()->all();
         if (empty($data)) {
             $data = $_POST;
@@ -207,6 +211,7 @@ class UniProxyController extends Controller
     // 后端获取配置
     public function config(Request $request)
     {
+        \App\Services\ServerKeyService::authorize($request, 'config');
         switch ($this->nodeType) {
             case 'shadowsocks':
                 $response = [

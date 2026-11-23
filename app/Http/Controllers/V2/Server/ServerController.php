@@ -15,7 +15,7 @@ class ServerController extends Controller
 
     public function __construct(Request $request)
     {
-        \App\Services\ServerKeyService::authorize($request, 'v2node');
+        \App\Services\ServerKeyService::authorize($request, 'config');
 
         $this->nodeId = $request->input('node_id');
         $this->serverService = new ServerService();
@@ -34,6 +34,7 @@ class ServerController extends Controller
     // 后端获取配置
     public function config(Request $request)
     {
+        \App\Services\ServerKeyService::authorize($request, 'config');
         $response = [
             'listen_ip' => $this->nodeInfo->listen_ip,
             'server_port' => $this->nodeInfo->server_port,
