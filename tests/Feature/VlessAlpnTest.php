@@ -149,4 +149,38 @@ class VlessAlpnTest extends TestCase
             }
         }
     }
+    public function testRandomRealityFingerprintSaveAndSubscriptionOutput()
+    {
+        $server = $this->server();
+        $server['tls'] = 2;
+        $server['flow'] = 'xtls-rprx-vision';
+        $server['tls_settings'] = [
+            'server_name' => 'reality.example',
+            'fingerprint' => 'random',
+            'public_key' => 'test-public-key',
+            'short_id' => '1234abcd',
+        ];
+        foreach ([false, true] as $unified) {
+            $this->save($server, $unified);
+            $model = $unified ? ServerV2node::first() : ServerVless::first();
+            $this->assertSame('random', $model->tls_settings['fingerprint']);
+        }
+        $uuid = '11111111-1111-4111-8111-111111111111';
+        parse_str(parse_url(trim(Helper::buildVlessUri($uuid, $server)), PHP_URL_QUERY), $query);
+        $this->assertSame('random', $query['fp']);
+        foreach ([ClashMeta::class, ClashVerge::class, ClashNyanpasu::class, Stash::class] as $class) {
+            $node = $class::buildVless($uuid, $server);
+            $this->assertSame('random', $node['client-fingerprint']);
+        }
+        foreach ([Singbox::class, SingboxOld::class] as $class) {
+            $build = new \ReflectionMethod($class, 'buildVless');
+            $build->setAccessible(true);
+            $node = $build->invoke(new $class([], []), $uuid, $server);
+            $this->assertSame('random', $node['tls']['utls']['fingerprint']);
+        }
+        unset($server['tls_settings']['fingerprint']);
+        parse_str(parse_url(trim(Helper::buildVlessUri($uuid, $server)), PHP_URL_QUERY), $query);
+        $this->assertSame('chrome', $query['fp']);
+    }
+
 }

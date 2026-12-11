@@ -104980,7 +104980,10 @@
                 }, "360"), y.a.createElement(N["a"].Option, {
                     key: 7,
                     value: "qq"
-                }, "QQ"))), tls == 1 && cert_apply && y.a.createElement("div", {
+                }, "QQ"), y.a.createElement(N["a"].Option, {
+                    key: 8,
+                    value: "random"
+                }, "Random（随机浏览器指纹）"))), tls == 1 && cert_apply && y.a.createElement("div", {
                     className: "form-group"
                 }, y.a.createElement("label", null, "Reject unknown sni"), y.a.createElement("div", null, y.a.createElement(f["a"], {
                     checked: parseInt(e.reject_unknown_sni),
